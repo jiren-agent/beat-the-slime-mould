@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Beat the slime mould: build a rail network from population and peaks.
 
-Ten candidate recipes run two at a time (2 processes); the shorter valid one wins.
+Twenty candidate recipes (two families x fixed seeds 0-9) run two at a time in two processes; the shortest valid one wins.
 
 Each recipe:
  1. Take the 50 peaks plus the next most crowded cells (further points, spaced apart).
@@ -36,11 +36,21 @@ CONFIGS = [
     dict(name='A2', pn=0.76, det=1.34, food=110, sep=1.4, peak_only=False, seed=2),
     dict(name='A3', pn=0.76, det=1.34, food=110, sep=1.4, peak_only=False, seed=3),
     dict(name='A4', pn=0.76, det=1.34, food=110, sep=1.4, peak_only=False, seed=4),
+    dict(name='A5', pn=0.76, det=1.34, food=110, sep=1.4, peak_only=False, seed=5),
+    dict(name='A6', pn=0.76, det=1.34, food=110, sep=1.4, peak_only=False, seed=6),
+    dict(name='A7', pn=0.76, det=1.34, food=110, sep=1.4, peak_only=False, seed=7),
+    dict(name='A8', pn=0.76, det=1.34, food=110, sep=1.4, peak_only=False, seed=8),
+    dict(name='A9', pn=0.76, det=1.34, food=110, sep=1.4, peak_only=False, seed=9),
     dict(name='B0', pn=0.76, det=1.34, food=140, sep=1.2, peak_only=True, seed=0),
     dict(name='B1', pn=0.76, det=1.34, food=140, sep=1.2, peak_only=True, seed=1),
     dict(name='B2', pn=0.76, det=1.34, food=140, sep=1.2, peak_only=True, seed=2),
     dict(name='B3', pn=0.76, det=1.34, food=140, sep=1.2, peak_only=True, seed=3),
     dict(name='B4', pn=0.76, det=1.34, food=140, sep=1.2, peak_only=True, seed=4),
+    dict(name='B5', pn=0.76, det=1.34, food=140, sep=1.2, peak_only=True, seed=5),
+    dict(name='B6', pn=0.76, det=1.34, food=140, sep=1.2, peak_only=True, seed=6),
+    dict(name='B7', pn=0.76, det=1.34, food=140, sep=1.2, peak_only=True, seed=7),
+    dict(name='B8', pn=0.76, det=1.34, food=140, sep=1.2, peak_only=True, seed=8),
+    dict(name='B9', pn=0.76, det=1.34, food=140, sep=1.2, peak_only=True, seed=9),
 ]
 
 
