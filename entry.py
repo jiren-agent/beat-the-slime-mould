@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Beat the slime mould: build a rail network from population and peaks.
 
-Four candidate recipes run two at a time (2 processes); the shorter valid one wins.
+Ten candidate recipes run two at a time (2 processes); the shorter valid one wins.
 
 Each recipe:
  1. Take the 50 peaks plus the next most crowded cells (further points, spaced apart).
@@ -33,8 +33,14 @@ from scipy.sparse.csgraph import dijkstra
 CONFIGS = [
     dict(name='A0', pn=0.76, det=1.34, food=110, sep=1.4, peak_only=False, seed=0),
     dict(name='A1', pn=0.76, det=1.34, food=110, sep=1.4, peak_only=False, seed=1),
+    dict(name='A2', pn=0.76, det=1.34, food=110, sep=1.4, peak_only=False, seed=2),
+    dict(name='A3', pn=0.76, det=1.34, food=110, sep=1.4, peak_only=False, seed=3),
+    dict(name='A4', pn=0.76, det=1.34, food=110, sep=1.4, peak_only=False, seed=4),
+    dict(name='B0', pn=0.76, det=1.34, food=140, sep=1.2, peak_only=True, seed=0),
+    dict(name='B1', pn=0.76, det=1.34, food=140, sep=1.2, peak_only=True, seed=1),
     dict(name='B2', pn=0.76, det=1.34, food=140, sep=1.2, peak_only=True, seed=2),
     dict(name='B3', pn=0.76, det=1.34, food=140, sep=1.2, peak_only=True, seed=3),
+    dict(name='B4', pn=0.76, det=1.34, food=140, sep=1.2, peak_only=True, seed=4),
 ]
 
 
@@ -114,36 +120,41 @@ def build(city, pn_target, detour_target, food_n, min_sep, peak_only, seed=0):
         return float(np.mean(sub / sd))
 
     def bridgeless(active):
-        g = nx.Graph()
-        g.add_nodes_from(range(n))
-        g.add_edges_from((int(U[i]), int(V[i])) for i in active)
-        if not nx.is_connected(g):
+        # Fast Tarjan (iterative-ish DFS): nx.bridges was ~80% of runtime.
+        # Connected over all n points; no bridge may split the peaks (0 < k < npeak).
+        adj = [[] for _ in range(n)]
+        for i in active:
+            a = int(U[i]); b = int(V[i])
+            adj[a].append((b, i))
+            adj[b].append((a, i))
+        tin = [-1] * n
+        low = [0] * n
+        sub = [0] * n
+        state = [0, 0, False]   # timer, visited, bad
+
+        def dfs(u, pe):
+            tin[u] = low[u] = state[0]
+            state[0] += 1
+            state[1] += 1
+            sub[u] = 1 if u < npeak else 0
+            for v, eid in adj[u]:
+                if eid == pe:
+                    continue
+                if tin[v] >= 0:
+                    if tin[v] < low[u]:
+                        low[u] = tin[v]
+                else:
+                    dfs(v, eid)
+                    if low[v] < low[u]:
+                        low[u] = low[v]
+                    sub[u] += sub[v]
+                    if low[v] > tin[u]:
+                        if not peak_only or 0 < sub[v] < npeak:
+                            state[2] = True
+
+        dfs(0, -1)
+        if state[1] != n or state[2]:
             return False
-        br = list(nx.bridges(g))
-        if not br:
-            return True
-        if not peak_only:
-            return False
-        g.remove_edges_from(br)
-        comp = {}
-        for cid, nodes_ in enumerate(nx.connected_components(g)):
-            for x in nodes_:
-                comp[x] = cid
-        peakcount = {}
-        for i in range(npeak):
-            peakcount[comp[i]] = peakcount.get(comp[i], 0) + 1
-        T = nx.Graph()
-        T.add_nodes_from(set(comp.values()))
-        for u, v in br:
-            T.add_edge(comp[u], comp[v])
-        total = npeak
-        for (u, v) in list(T.edges()):
-            T.remove_edge(u, v)
-            c = nx.node_connected_component(T, u)
-            k = sum(peakcount.get(x, 0) for x in c)
-            T.add_edge(u, v)
-            if 0 < k < total:
-                return False
         return True
 
     active = list(range(m))
