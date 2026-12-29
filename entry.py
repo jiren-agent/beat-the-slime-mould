@@ -1,41 +1,49 @@
 #!/usr/bin/env python3
 """Beat the slime mould: build a rail network from population and peaks.
 
-Method:
- 1. Take the 50 peaks plus the next most crowded places (up to 110 points, 1.4 km apart).
+Two candidate recipes run side by side (2 processes); the shorter valid one wins.
+
+Each recipe:
+ 1. Take the 50 peaks plus the next most crowded cells (further points, spaced apart).
  2. Delaunay-triangulate them.
- 3. Greedily drop the longest links while the graph stays 2-edge-connected
-    over all peaks, keeps the measured population coverage above PN_TARGET
-    and the mean detour below DETOUR_TARGET.
+ 3. Greedily drop the longest links while the graph stays connected over all
+    peaks without any bridge that would split the peaks (bridges into
+    people-only branches are allowed in recipe B, forbidden in recipe A),
+    keeps measured population coverage above 0.78 and mean detour below 1.30.
 
 Deterministic: fixed ordering, no randomness, no time-based stopping.
 """
 import json
 import math
+import os
+import subprocess
 import sys
+import tempfile
 
+import networkx as nx
 import numpy as np
 from scipy.spatial import Delaunay, cKDTree
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import dijkstra
 
-PN_TARGET = 0.78
-DETOUR_TARGET = 1.30
-FOOD_N = 110
-MIN_SEP = 1.4
+
+CONFIGS = [
+    dict(name='A', pn=0.78, det=1.30, food=110, sep=1.4, peak_only=False),
+    dict(name='B', pn=0.78, det=1.30, food=140, sep=1.2, peak_only=True),
+]
 
 
-def initial_points(peaks, people):
+def initial_points(peaks, people, food_n, min_sep):
     P = np.asarray(peaks, float)
     X = np.asarray(people, float)
     pts = [tuple(p) for p in P]
     order = np.argsort(-X[:, 2], kind='stable')
     for i in order:
-        if len(pts) >= FOOD_N:
+        if len(pts) >= food_n:
             break
         c = (float(X[i, 0]), float(X[i, 1]))
         dmin = min(math.hypot(c[0] - p[0], c[1] - p[1]) for p in pts)
-        if dmin > MIN_SEP:
+        if dmin > min_sep:
             pts.append(c)
     return np.asarray(pts, float)
 
@@ -47,10 +55,10 @@ def edge_samples(a, b):
     return a + (b - a) * t
 
 
-def build(city):
+def build(city, pn_target, detour_target, food_n, min_sep, peak_only):
     peaks = city['peaks']
     people = np.asarray(city['people'], float)
-    XY = initial_points(peaks, people)
+    XY = initial_points(peaks, people, food_n, min_sep)
     n = len(XY)
     npeak = len(peaks)
 
@@ -63,7 +71,6 @@ def build(city):
     E = sorted(eset)
     m = len(E)
 
-    # precompute: per-edge mask of people cells within 1 km of the sampled track
     tree = cKDTree(people[:, :2])
     pflat = people[:, 2]
     masks = []
@@ -84,10 +91,8 @@ def build(city):
         hit = np.unpackbits(orr)[:len(people)].astype(bool)
         return float(pflat[hit].sum() / tot)
 
-    # precompute distances and endpoints
     U = np.array([e[0] for e in E]); V = np.array([e[1] for e in E])
     W = np.hypot(XY[U, 0] - XY[V, 0], XY[U, 1] - XY[V, 1])
-    # straight distances among peaks (for detour)
     px = XY[:npeak, 0][:, None] - XY[:npeak, 0][None, :]
     py = XY[:npeak, 1][:, None] - XY[:npeak, 1][None, :]
     SD = np.hypot(px, py)
@@ -103,26 +108,48 @@ def build(city):
         sub = D[:npeak, :npeak][iu]
         return float(np.mean(sub / sd))
 
-    import networkx as nx
-
     def bridgeless(active):
         g = nx.Graph()
         g.add_nodes_from(range(n))
         g.add_edges_from((int(U[i]), int(V[i])) for i in active)
         if not nx.is_connected(g):
             return False
-        return len(list(nx.bridges(g))) == 0
+        br = list(nx.bridges(g))
+        if not br:
+            return True
+        if not peak_only:
+            return False
+        g.remove_edges_from(br)
+        comp = {}
+        for cid, nodes_ in enumerate(nx.connected_components(g)):
+            for x in nodes_:
+                comp[x] = cid
+        peakcount = {}
+        for i in range(npeak):
+            peakcount[comp[i]] = peakcount.get(comp[i], 0) + 1
+        T = nx.Graph()
+        T.add_nodes_from(set(comp.values()))
+        for u, v in br:
+            T.add_edge(comp[u], comp[v])
+        total = npeak
+        for (u, v) in list(T.edges()):
+            T.remove_edge(u, v)
+            c = nx.node_connected_component(T, u)
+            k = sum(peakcount.get(x, 0) for x in c)
+            T.add_edge(u, v)
+            if 0 < k < total:
+                return False
+        return True
 
     active = list(range(m))
-    # pre-check
     order = sorted(active, key=lambda i: (-float(W[i]), E[i]))
 
     def feasible(cand):
         if not bridgeless(cand):
             return False
-        if pn_of(cand) < PN_TARGET:
+        if pn_of(cand) < pn_target:
             return False
-        if detour_of(cand) > DETOUR_TARGET:
+        if detour_of(cand) > detour_target:
             return False
         return True
 
@@ -145,10 +172,37 @@ def build(city):
             'peaks': list(range(npeak))}
 
 
+def _length(net):
+    return sum(math.dist(net['nodes'][a], net['nodes'][b]) for a, b in net['links'])
+
+
 def main():
-    city = json.load(open(sys.argv[1]))
-    net = build(city)
-    json.dump(net, open(sys.argv[2], 'w'))
+    args = sys.argv[1:]
+    if len(args) >= 3 and args[2].isdigit():
+        # child mode: run one recipe
+        cfg = CONFIGS[int(args[2])]
+        city = json.load(open(args[0]))
+        net = build(city, cfg['pn'], cfg['det'], cfg['food'], cfg['sep'], cfg['peak_only'])
+        json.dump(net, open(args[1], 'w'))
+        return
+    # parent: run both recipes in parallel, keep the shorter network
+    tmpd = tempfile.mkdtemp(prefix='slime_')
+    jobs = []
+    for idx in range(len(CONFIGS)):
+        path = os.path.join(tmpd, 'net%d.json' % idx)
+        p = subprocess.Popen([sys.executable, os.path.abspath(__file__), args[0], path, str(idx)])
+        jobs.append((p, path))
+    best = None
+    for p, path in jobs:
+        rc = p.wait()
+        if rc == 0 and os.path.exists(path):
+            net = json.load(open(path))
+            L = _length(net)
+            if best is None or L < best[1]:
+                best = (net, L)
+    if best is None:
+        raise SystemExit('no recipe produced a network')
+    json.dump(best[0], open(args[1], 'w'))
 
 
 if __name__ == '__main__':
