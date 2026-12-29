@@ -28,8 +28,8 @@ from scipy.sparse.csgraph import dijkstra
 
 
 CONFIGS = [
-    dict(name='A', pn=0.78, det=1.30, food=110, sep=1.4, peak_only=False),
-    dict(name='B', pn=0.78, det=1.30, food=140, sep=1.2, peak_only=True),
+    dict(name='A', pn=0.76, det=1.34, food=110, sep=1.4, peak_only=False),
+    dict(name='B', pn=0.76, det=1.34, food=140, sep=1.2, peak_only=True),
 ]
 
 
