@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Beat the slime mould: build a rail network from population and peaks.
 
-Two candidate recipes run side by side (2 processes); the shorter valid one wins.
+Four candidate recipes run two at a time (2 processes); the shorter valid one wins.
 
 Each recipe:
  1. Take the 50 peaks plus the next most crowded cells (further points, spaced apart).
@@ -9,9 +9,12 @@ Each recipe:
  3. Greedily drop the longest links while the graph stays connected over all
     peaks without any bridge that would split the peaks (bridges into
     people-only branches are allowed in recipe B, forbidden in recipe A),
-    keeps measured population coverage above 0.78 and mean detour below 1.30.
+    keeps measured population coverage above 0.76 and mean detour below 1.34.
+    Recipes with a seed perturb the deletion order with a fixed-seed random
+    factor (the greedy is order-dependent; a few deterministic orders cost
+    nothing and the shortest valid result is kept).
 
-Deterministic: fixed ordering, no randomness, no time-based stopping.
+Deterministic: fixed seeds, no time-based stopping.
 """
 import json
 import math
@@ -28,8 +31,10 @@ from scipy.sparse.csgraph import dijkstra
 
 
 CONFIGS = [
-    dict(name='A', pn=0.76, det=1.34, food=110, sep=1.4, peak_only=False),
-    dict(name='B', pn=0.76, det=1.34, food=140, sep=1.2, peak_only=True),
+    dict(name='A0', pn=0.76, det=1.34, food=110, sep=1.4, peak_only=False, seed=0),
+    dict(name='A1', pn=0.76, det=1.34, food=110, sep=1.4, peak_only=False, seed=1),
+    dict(name='B2', pn=0.76, det=1.34, food=140, sep=1.2, peak_only=True, seed=2),
+    dict(name='B3', pn=0.76, det=1.34, food=140, sep=1.2, peak_only=True, seed=3),
 ]
 
 
@@ -55,7 +60,7 @@ def edge_samples(a, b):
     return a + (b - a) * t
 
 
-def build(city, pn_target, detour_target, food_n, min_sep, peak_only):
+def build(city, pn_target, detour_target, food_n, min_sep, peak_only, seed=0):
     peaks = city['peaks']
     people = np.asarray(city['people'], float)
     XY = initial_points(peaks, people, food_n, min_sep)
@@ -142,7 +147,12 @@ def build(city, pn_target, detour_target, food_n, min_sep, peak_only):
         return True
 
     active = list(range(m))
-    order = sorted(active, key=lambda i: (-float(W[i]), E[i]))
+    if seed:
+        rng = np.random.default_rng(seed)
+        noise = rng.normal(0.0, 0.12, size=m)
+        order = sorted(active, key=lambda i: (-float(W[i]) * (1.0 + noise[i]), E[i]))
+    else:
+        order = sorted(active, key=lambda i: (-float(W[i]), E[i]))
 
     def feasible(cand):
         if not bridgeless(cand):
@@ -182,24 +192,33 @@ def main():
         # child mode: run one recipe
         cfg = CONFIGS[int(args[2])]
         city = json.load(open(args[0]))
-        net = build(city, cfg['pn'], cfg['det'], cfg['food'], cfg['sep'], cfg['peak_only'])
+        net = build(city, cfg['pn'], cfg['det'], cfg['food'], cfg['sep'], cfg['peak_only'], cfg['seed'])
         json.dump(net, open(args[1], 'w'))
         return
-    # parent: run both recipes in parallel, keep the shorter network
+    # parent: up to 2 recipes at a time (2 processors), keep the shortest network
+    import time
     tmpd = tempfile.mkdtemp(prefix='slime_')
-    jobs = []
-    for idx in range(len(CONFIGS)):
-        path = os.path.join(tmpd, 'net%d.json' % idx)
-        p = subprocess.Popen([sys.executable, os.path.abspath(__file__), args[0], path, str(idx)])
-        jobs.append((p, path))
+    todo = list(range(len(CONFIGS)))
+    running = {}
     best = None
-    for p, path in jobs:
-        rc = p.wait()
-        if rc == 0 and os.path.exists(path):
-            net = json.load(open(path))
-            L = _length(net)
-            if best is None or L < best[1]:
-                best = (net, L)
+    while todo or running:
+        while todo and len(running) < 2:
+            idx = todo.pop(0)
+            path = os.path.join(tmpd, 'net%d.json' % idx)
+            p = subprocess.Popen([sys.executable, os.path.abspath(__file__), args[0], path, str(idx)])
+            running[idx] = (p, path)
+        for idx in list(running):
+            p, path = running[idx]
+            if p.poll() is not None:
+                rc = p.returncode
+                del running[idx]
+                if rc == 0 and os.path.exists(path):
+                    net = json.load(open(path))
+                    L = _length(net)
+                    if best is None or L < best[1]:
+                        best = (net, L)
+        if running:
+            time.sleep(0.2)
     if best is None:
         raise SystemExit('no recipe produced a network')
     json.dump(best[0], open(args[1], 'w'))
