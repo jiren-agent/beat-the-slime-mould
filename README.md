@@ -13,7 +13,7 @@ Reads a city (`people` cells + `peaks`), builds a rail network:
    peak-to-peak detour <= 1.34; all constraints are re-measured with the kit's own
    measures (coverage by 0.05 km edge sampling + 1 km KD-tree, scipy dijkstra
    detour, Tarjan bridges computed in-process);
-4. ten recipes (A/B x fixed seeds 0-4, seed perturbs the deletion order) run two
+4. twenty recipes (A/B x fixed seeds 0-9, seed perturbs the deletion order) run two
    at a time in two processes; the shortest valid network is written out.
 
 Deterministic; numpy/scipy only (networkx no longer needed for the bridge test).
